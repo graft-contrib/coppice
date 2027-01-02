@@ -1,0 +1,1033 @@
+///|
+fn macro_prefix(macro_alias : String) -> String {
+  if macro_alias.is_empty() {
+    "coppice"
+  } else {
+    macro_alias
+  }
+}
+
+///|
+fn syntax_kinds_schema(attr_name : String) -> @schema.AttrSchema {
+  @schema.AttrSchema::new(
+    attr_name,
+    keys=[
+      @schema.AttrKeySpec::new(
+        "pkg",
+        Str,
+        doc="Package alias prefix for `SyntaxKind` and `Language` (default `\"@coppice\"`).",
+      ),
+      @schema.AttrKeySpec::new(
+        "fallback",
+        Str,
+        doc="Variant name returned by `Language::kind_from_raw` for out-of-range raw kinds (aborts if omitted).",
+      ),
+    ],
+  )
+}
+
+///|
+fn ast_node_schema(attr_name : String) -> @schema.AttrSchema {
+  @schema.AttrSchema::new(
+    attr_name,
+    keys=[
+      @schema.AttrKeySpec::new(
+        "kind",
+        Str,
+        required=true,
+        doc="Expression evaluating to `@coppice.SyntaxKind` for this AST node.",
+      ),
+      @schema.AttrKeySpec::new(
+        "pkg",
+        Str,
+        doc="Package alias prefix for `coppice` (default `\"@coppice\"`).",
+      ),
+      @schema.AttrKeySpec::new(
+        "children",
+        Str,
+        doc="`;`-separated `method:ChildAstType` pairs for single typed child accessors.",
+      ),
+      @schema.AttrKeySpec::new(
+        "list_children",
+        Str,
+        doc="`;`-separated `method:ChildAstType` pairs for `Iter[ChildAstType]` accessors.",
+      ),
+      @schema.AttrKeySpec::new(
+        "tokens",
+        Str,
+        doc="`;`-separated `method:kind_expr` pairs for token and `_text()` accessors.",
+      ),
+      @schema.AttrKeySpec::new(
+        "from_syntax",
+        Bool,
+        doc="When `true`, also emits `impl <typed_pkg>FromSyntax`.",
+      ),
+      @schema.AttrKeySpec::new(
+        "typed_pkg",
+        Str,
+        doc="Package alias prefix for `FromSyntax` (default `\"@typed\"`).",
+      ),
+    ],
+  )
+}
+
+///|
+fn ast_token_schema(attr_name : String) -> @schema.AttrSchema {
+  @schema.AttrSchema::new(
+    attr_name,
+    keys=[
+      @schema.AttrKeySpec::new(
+        "kind",
+        Str,
+        required=true,
+        doc="Expression evaluating to `@coppice.SyntaxKind` for this token.",
+      ),
+      @schema.AttrKeySpec::new(
+        "pkg",
+        Str,
+        doc="Package alias prefix for `coppice` (default `\"@coppice\"`).",
+      ),
+    ],
+  )
+}
+
+///|
+fn trim_s(s : StringView) -> String {
+  s.trim().to_owned()
+}
+
+///|
+fn split_entries(raw : String) -> Array[String] {
+  let out : Array[String] = []
+  for part in raw.split(";") {
+    let t = trim_s(part)
+    if !t.is_empty() {
+      out.push(t)
+    }
+  }
+  out
+}
+
+///|
+fn split_pair(entry : String) -> #(name : String, spec : String)? {
+  match entry.find(":") {
+    Some(idx) => {
+      let lhs = trim_s(entry.clamped_view(start=0, end=idx))
+      let rhs = trim_s(entry.clamped_view(start=idx + 1, end=entry.length()))
+      if lhs.is_empty() || rhs.is_empty() {
+        None
+      } else {
+        Some(#(name = lhs, spec = rhs))
+      }
+    }
+    None => None
+  }
+}
+
+///|
+fn is_ident_start_cu(cu : Int32) -> Bool {
+  (cu >= 0x61 && cu <= 0x7A) || (cu >= 0x41 && cu <= 0x5A) || cu == 0x5F
+}
+
+///|
+fn is_ident_cont_cu(cu : Int32) -> Bool {
+  is_ident_start_cu(cu) || (cu >= 0x30 && cu <= 0x39)
+}
+
+///|
+fn is_valid_pkg_segment(s : String, allow_hyphen : Bool) -> Bool {
+  if s.is_empty() {
+    return false
+  }
+  if !is_ident_start_cu(s.code_unit_at(0).to_int()) {
+    return false
+  }
+  for i in 1..<s.length() {
+    let cu = s.code_unit_at(i).to_int()
+    if !(is_ident_cont_cu(cu) || (allow_hyphen && cu == 0x2D)) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn is_valid_pkg_path(body : String, allow_hyphen : Bool) -> Bool {
+  if body.is_empty() {
+    return false
+  }
+  for seg in body.split("/") {
+    if !is_valid_pkg_segment(seg.to_owned(), allow_hyphen) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+priv enum PkgPrefix {
+  Local
+  Alias(String)
+  Canonical(String)
+}
+
+///|
+fn parse_pkg_prefix(raw : String) -> Result[PkgPrefix, String] {
+  let p = raw.trim().to_owned()
+  if p.is_empty() {
+    return Ok(Local)
+  }
+  let base = if p.has_suffix(".") {
+    p.clamped_view(start=0, end=p.length() - 1).to_owned()
+  } else {
+    p
+  }
+  guard base.has_prefix("@") else {
+    return Err("package prefix '\{p}' must be empty or start with '@'")
+  }
+  let ident = base.clamped_view(start=1, end=base.length()).to_owned()
+  if ident.length() >= 2 &&
+    ident.code_unit_at(0).to_int() == 0x22 &&
+    ident.code_unit_at(ident.length() - 1).to_int() == 0x22 {
+    let inner = ident.clamped_view(start=1, end=ident.length() - 1).to_owned()
+    guard is_valid_pkg_path(inner, true) else {
+      return Err(
+        "invalid package alias '\{p}' (expected '@alias' or '@alias.')",
+      )
+    }
+    return Ok(Canonical(inner))
+  }
+  guard is_valid_pkg_path(ident, false) else {
+    return Err("invalid package alias '\{p}' (expected '@alias' or '@alias.')")
+  }
+  Ok(Alias(ident))
+}
+
+///|
+fn pkg_sym(pfx : PkgPrefix, sym : String) -> @elab.Quote {
+  let qb = @elab.QuoteBuilder::new()
+  match pfx {
+    Local => qb.push_ident(@elab.Ident::raw(sym))
+    Alias(a) => {
+      qb.push_tokens("@")
+      qb.push_ident(@elab.Ident::raw(a))
+      qb.push_tokens(".")
+      qb.push_ident(@elab.Ident::raw(sym))
+    }
+    Canonical(p) => {
+      qb.push_tokens("@")
+      qb.push_lit(@elab.Lit::str(p))
+      qb.push_tokens(".")
+      qb.push_ident(@elab.Ident::raw(sym))
+    }
+  }
+  qb.finish()
+}
+
+///|
+fn vis_pub(is_pub : Bool) -> @elab.Quote {
+  let qb = @elab.QuoteBuilder::new()
+  if is_pub {
+    qb.push_tokens("pub ")
+  }
+  qb.finish()
+}
+
+///|
+fn expr_syn(raw : String) -> @elab.Syntax {
+  @elab.Syntax::from_raw(
+    raw,
+    kind=Expr,
+    span=@elab.Span::new(Empty, 0, raw.length()),
+  )
+}
+
+///|
+fn type_syn(raw : String) -> @elab.Syntax {
+  @elab.Syntax::from_raw(
+    raw,
+    kind=Type,
+    span=@elab.Span::new(Empty, 0, raw.length()),
+  )
+}
+
+///|
+fn resolve_pkg_opt(
+  parsed : @schema.ParsedAttr,
+  site_span : @elab.Span,
+  key : String,
+  default : String,
+  attr_name : String,
+) -> PkgPrefix raise @elab.ElabFail {
+  let raw = parsed.get_str(key).unwrap_or(default)
+  match parse_pkg_prefix(raw) {
+    Ok(p) => p
+    Err(reason) => {
+      let sp = parsed.value_span(key).unwrap_or(site_span)
+      raise @elab.ElabFail::error("\{attr_name} \{reason}", span=sp)
+    }
+  }
+}
+
+///|
+fn is_valid_syntax_ty(ty : @elab.Ty, expected : String) -> Bool {
+  match ty {
+    Named(tr, args) if args.is_empty() && tr.name == expected =>
+      tr.pkg.is_empty() || is_valid_pkg_path(tr.pkg, true)
+    _ => false
+  }
+}
+
+///|
+fn is_moonbit_keyword(s : String) -> Bool {
+  let keywords = [
+    "fn",
+    "let",
+    "match",
+    "type",
+    "struct",
+    "enum",
+    "pub",
+    "priv",
+    "if",
+    "else",
+    "while",
+    "for",
+    "return",
+    "loop",
+    "break",
+    "continue",
+    "guard",
+    "try",
+    "catch",
+    "raise",
+    "impl",
+    "trait",
+    "const",
+    "mut",
+    "as",
+    "is",
+    "in",
+    "extern",
+    "test",
+    "true",
+    "false",
+    "suberror",
+    "typealias",
+    "traitalias",
+    "readonly",
+    "async",
+    "noraise",
+    "defer",
+    "errdefer",
+    "self",
+    "with",
+  ]
+  keywords.contains(s)
+}
+
+///|
+fn is_lower_ident(s : String) -> Bool {
+  let len = s.length()
+  if len == 0 || s == "_" {
+    return false
+  }
+  let first = s.code_unit_at(0).to_int()
+  let valid_first = (first >= 0x61 && first <= 0x7A) || first == 0x5F
+  if !valid_first {
+    return false
+  }
+  for i in 1..<len {
+    if !is_ident_cont_cu(s.code_unit_at(i).to_int()) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn err_in_value(
+  args_stx : @elab.Syntax,
+  parsed : @schema.ParsedAttr,
+  site_span : @elab.Span,
+  key : String,
+  search_from : Int32,
+  needle : String,
+  msg : String,
+) -> @elab.ElabFail {
+  let vspan = parsed.value_span(key).unwrap_or(site_span)
+  let raw_body = args_stx.raw
+  let raw_base = args_stx.span.start
+  let rel_vs = vspan.start - raw_base
+  let rel_ve = vspan.end - raw_base
+  if rel_vs >= 0 && rel_ve <= raw_body.length() && rel_vs < rel_ve {
+    let base = if search_from > rel_vs && search_from < rel_ve {
+      search_from
+    } else {
+      rel_vs
+    }
+    if !needle.is_empty() && base < rel_ve {
+      let slice = raw_body.clamped_view(start=base, end=rel_ve).to_owned()
+      match slice.find(needle) {
+        Some(rel) => {
+          let sp = @elab.Span::new(
+            vspan.origin,
+            raw_base + base + rel,
+            raw_base + base + rel + needle.length(),
+          )
+          return @elab.ElabFail::error(msg, span=sp)
+        }
+        None => ()
+      }
+    }
+  }
+  @elab.ElabFail::error(msg, span=vspan)
+}
+
+///|
+fn advance_entry_cursor(
+  raw_body : String,
+  rel_ve : Int32,
+  cursor : Int32,
+  entry : String,
+) -> Int32 {
+  if cursor >= 0 &&
+    cursor < rel_ve &&
+    rel_ve <= raw_body.length() &&
+    !entry.is_empty() {
+    let slice = raw_body.clamped_view(start=cursor, end=rel_ve).to_owned()
+    match slice.find(entry) {
+      Some(rel) => cursor + rel + entry.length()
+      None => cursor
+    }
+  } else {
+    cursor
+  }
+}
+
+///|
+fn check_method_name(
+  seen : Map[String, Bool],
+  args_stx : @elab.Syntax,
+  parsed : @schema.ParsedAttr,
+  site_span : @elab.Span,
+  context : String,
+  search_from : Int32,
+  meth : String,
+  span_needle : String,
+  attr_name : String,
+) -> Unit raise @elab.ElabFail {
+  if !is_lower_ident(meth) {
+    raise err_in_value(
+      args_stx,
+      parsed,
+      site_span,
+      context,
+      search_from,
+      span_needle,
+      "\{attr_name} invalid method identifier '\{meth}' (\{context})",
+    )
+  }
+  if is_moonbit_keyword(meth) {
+    raise err_in_value(
+      args_stx,
+      parsed,
+      site_span,
+      context,
+      search_from,
+      span_needle,
+      "\{attr_name} method '\{meth}' (\{context}) is a MoonBit keyword",
+    )
+  }
+  let reserved = ["cast", "syntax", "text_range", "text", "ptr"]
+  if reserved.contains(meth) {
+    raise err_in_value(
+      args_stx,
+      parsed,
+      site_span,
+      context,
+      search_from,
+      span_needle,
+      "\{attr_name} method '\{meth}' (\{context}) collides with reserved generated accessor",
+    )
+  }
+  if seen.contains(meth) {
+    raise err_in_value(
+      args_stx,
+      parsed,
+      site_span,
+      context,
+      search_from,
+      span_needle,
+      "\{attr_name} duplicate accessor method '\{meth}' (\{context})",
+    )
+  }
+  seen[meth] = true
+}
+
+///|
+/// Generates dense `to_raw`, `from_raw`, `kind_name`, and `Language` trait
+/// implementations for a fieldless syntax-kind enum.
+///
+/// Arguments:
+/// - `pkg`: coppice package prefix (default `"@coppice"`)
+/// - `fallback`: optional variant name returned by `Language::kind_from_raw` on
+///   out-of-range raw kinds (when omitted, out-of-range kinds abort)
+#graft.decl_elab("syntax_kinds")
+pub fn elab_syntax_kinds(
+  ctx : @elab.DeclCtx,
+  site : @elab.DeclSite,
+) -> @elab.DeclOut raise @elab.ElabFail {
+  guard site is Attr(macro_alias~, target~, args~, span~, ..) else {
+    raise @elab.ElabFail::error(
+      "coppice::syntax_kinds only applies to enums",
+      span=site.span(),
+    )
+  }
+  let attr_name = "\{macro_prefix(macro_alias)}::syntax_kinds"
+  let ev = match target {
+    Enum(ev) => ev
+    _ =>
+      raise @elab.ElabFail::error("\{attr_name} only applies to enums", span~)
+  }
+  let name = ev.name
+  let is_pub = ev.vis.is_pub()
+  let variants = ev.variants
+  guard ev.type_params.is_empty() else {
+    raise @elab.ElabFail::error(
+      "\{attr_name} does not support generic enums",
+      span~,
+    )
+  }
+  guard !variants.is_empty() else {
+    raise @elab.ElabFail::error(
+      "\{attr_name} requires at least one variant on '\{name}'",
+      span~,
+    )
+  }
+  for v in variants {
+    guard v.fields.is_empty() else {
+      raise @elab.ElabFail::error(
+        "\{attr_name} variant '\{v.name}' must not carry payload fields",
+        span~,
+      )
+    }
+  }
+  let parsed = syntax_kinds_schema(attr_name).parse(args, target~)
+  let pkg = resolve_pkg_opt(parsed, span, "pkg", "@coppice", attr_name)
+  let fallback_opt : String? = match parsed.get_str("fallback") {
+    Some(raw_fb) => {
+      let fb = raw_fb.trim().to_owned()
+      let mut found = false
+      for v in variants {
+        if v.name == fb {
+          found = true
+          break
+        }
+      }
+      guard found else {
+        let sp = parsed.value_span("fallback").unwrap_or(span)
+        raise @elab.ElabFail::error(
+          "\{attr_name} unknown fallback variant '\{fb}' on '\{name}'",
+          span=sp,
+        )
+      }
+      Some(fb)
+    }
+    None => None
+  }
+  parsed.record_ide(ctx, target~)
+
+  let name_id = @elab.Ident::raw(name)
+  let vis = vis_pub(is_pub)
+  let syntax_kind = pkg_sym(pkg, "SyntaxKind")
+  let lang_tr = pkg_sym(pkg, "Language")
+
+  let to_raw_arms : Array[@elab.Quote] = []
+  let from_raw_arms : Array[@elab.Quote] = []
+  let kind_name_arms : Array[@elab.Quote] = []
+  for idx in 0..<variants.length() {
+    let v = variants[idx]
+    let vid = @elab.Ident::raw(v.name)
+    let vlit = @elab.Lit::str(v.name)
+    to_raw_arms.push(@graft.quote! { $vid => $syntax_kind::new($idx) })
+    from_raw_arms.push(@graft.quote! { $idx => Some($name_id::$vid) })
+    kind_name_arms.push(@graft.quote! { $vid => $vlit })
+  }
+
+  let kind_from_raw_body = match fallback_opt {
+    Some(fb) => {
+      let fb_id = @elab.Ident::raw(fb)
+      @graft.quote! { $name_id::from_raw(raw).unwrap_or($name_id::$fb_id) }
+    }
+    None => {
+      let err_prefix = @elab.Lit::str("invalid \{name} SyntaxKind(")
+      @graft.quote! {
+        match $name_id::from_raw(raw) {
+          Some(k) => k
+          None => abort($err_prefix + raw.raw().to_string() + ")")
+        }
+      }
+    }
+  }
+
+  let items : Array[@elab.Quote] = [
+    @graft.quote! {
+      $(@elab.Quote::doc("Converts this strongly-typed kind into a compact `SyntaxKind`."))$(vis)fn $name_id::to_raw(self : $name_id) -> $syntax_kind {
+        match self {
+          $*(to_raw_arms, "\n")
+        }
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Converts a raw `SyntaxKind` back into `\{name}`, returning `None` if out of range."))$(vis)fn $name_id::from_raw(raw : $syntax_kind) -> $name_id? {
+        match raw.raw() {
+          $*(from_raw_arms, "\n")
+          _ => None
+        }
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Returns the canonical variant name for debug dumps."))$(vis)fn $name_id::kind_name(self : $name_id) -> String {
+        match self {
+          $*(kind_name_arms, "\n")
+        }
+      }
+    },
+    @graft.quote! {
+      $(vis)impl $lang_tr for $name_id with fn kind_to_raw(self) {
+        self.to_raw()
+      }
+    },
+    @graft.quote! {
+      $(vis)impl $lang_tr for $name_id with fn kind_from_raw(raw) {
+        $kind_from_raw_body
+      }
+    },
+  ]
+  @elab.DeclOut::items(
+    @elab.Quote::items(items),
+    detail="syntax_kinds(\{variants.length()} variants)",
+  )
+}
+
+///|
+/// Generates `AstNode` impl, optional `FromSyntax` impl, and
+/// typed child/token accessors for a red-tree AST wrapper struct holding a
+/// `syntax : SyntaxNode` field.
+///
+/// Arguments:
+/// - `kind`: expression evaluating to `@coppice.SyntaxKind`
+/// - `pkg`: coppice package prefix (default `"@coppice"`)
+/// - `children`: `;`-separated `method:ChildAstType` pairs (single child)
+/// - `list_children`: `;`-separated `method:ChildAstType` pairs (`Iter[ChildAstType]`)
+/// - `tokens`: `;`-separated `method:kind_expr` pairs (emits `<method>()` and `<method>_text()`)
+/// - `from_syntax`: `true` to also emit `impl <typed_pkg>FromSyntax`
+/// - `typed_pkg`: package prefix for `FromSyntax` (default `"@typed"`)
+#graft.decl_elab("ast_node")
+pub fn elab_ast_node(
+  ctx : @elab.DeclCtx,
+  site : @elab.DeclSite,
+) -> @elab.DeclOut raise @elab.ElabFail {
+  guard site is Attr(macro_alias~, target~, args~, span~, ..) else {
+    raise @elab.ElabFail::error(
+      "coppice::ast_node only applies to structs",
+      span=site.span(),
+    )
+  }
+  let attr_name = "\{macro_prefix(macro_alias)}::ast_node"
+  let sv = match target {
+    Struct(sv) => sv
+    _ =>
+      raise @elab.ElabFail::error("\{attr_name} only applies to structs", span~)
+  }
+  let name = sv.name
+  let is_pub = sv.vis.is_pub()
+  let fields = sv.fields
+  guard sv.type_params.is_empty() else {
+    raise @elab.ElabFail::error(
+      "\{attr_name} does not support generic structs",
+      span~,
+    )
+  }
+  guard fields.length() == 1 &&
+    fields[0].name == "syntax" &&
+    is_valid_syntax_ty(fields[0].ty, "SyntaxNode") else {
+    raise @elab.ElabFail::error(
+      "\{attr_name} requires struct '\{name}' to declare exactly one `syntax : SyntaxNode` field",
+      span~,
+    )
+  }
+  let parsed = ast_node_schema(attr_name).parse(args, target~)
+  let kind_expr = parsed.get_str("kind").unwrap_or("").trim().to_owned()
+  guard !kind_expr.is_empty() else {
+    let sp = parsed.value_span("kind").unwrap_or(span)
+    raise @elab.ElabFail::error(
+      "\{attr_name} on '\{name}' requires non-empty `kind=\"...\"`",
+      span=sp,
+    )
+  }
+  let pkg = resolve_pkg_opt(parsed, span, "pkg", "@coppice", attr_name)
+  let typed_pkg = resolve_pkg_opt(
+    parsed,
+    span,
+    "typed_pkg",
+    "@typed",
+    attr_name,
+  )
+  let emit_from_syntax = parsed.get_bool("from_syntax").unwrap_or(false)
+
+  let name_id = @elab.Ident::raw(name)
+  let vis = vis_pub(is_pub)
+  let kind_e = expr_syn(kind_expr)
+  let ast_node_tr = pkg_sym(pkg, "AstNode")
+  let syntax_node_ty = pkg_sym(pkg, "SyntaxNode")
+  let syntax_token_ty = pkg_sym(pkg, "SyntaxToken")
+  let text_range_ty = pkg_sym(pkg, "TextRange")
+  let ast_ptr_ty = pkg_sym(pkg, "AstPtr")
+  let ast_child_fn = pkg_sym(pkg, "ast_child")
+  let ast_children_fn = pkg_sym(pkg, "ast_children")
+  let from_syntax_tr = pkg_sym(typed_pkg, "FromSyntax")
+
+  let items : Array[@elab.Quote] = [
+    @graft.quote! {
+      $(vis)impl $ast_node_tr for $name_id with fn can_cast(kind) {
+        kind == ($kind_e)
+      }
+    },
+    @graft.quote! {
+      $(vis)impl $ast_node_tr for $name_id with fn cast(node) {
+        $name_id::cast(node)
+      }
+    },
+    @graft.quote! {
+      $(vis)impl $ast_node_tr for $name_id with fn syntax(self) {
+        self.syntax()
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Casts a `SyntaxNode` into `\{name}` if its kind matches."))$(vis)fn $name_id::cast(node : $syntax_node_ty) -> $name_id? {
+        if node.kind() == ($kind_e) {
+          Some($name_id::{ syntax: node, })
+        } else {
+          None
+        }
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Returns the underlying `SyntaxNode`."))$(vis)fn $name_id::syntax(self : $name_id) -> $syntax_node_ty {
+        self.syntax
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Returns this AST node's UTF-16 `TextRange`."))$(vis)fn $name_id::text_range(self : $name_id) -> $text_range_ty {
+        self.syntax.text_range()
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Returns this AST node's exact lossless source text."))$(vis)fn $name_id::text(self : $name_id) -> String {
+        self.syntax.text()
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Creates a snapshot-validated `AstPtr` targeting this AST node."))$(vis)fn $name_id::ptr(self : $name_id) -> $ast_ptr_ty[$name_id] {
+        $ast_ptr_ty::new(self)
+      }
+    },
+  ]
+
+  if emit_from_syntax {
+    items.push(
+      @graft.quote! {
+        $(vis)impl $from_syntax_tr for $name_id with fn from_syntax(cursor) {
+          match cursor.take_node_matching(fn(k) { k == ($kind_e) }) {
+            Some(n) => Some($name_id::{ syntax: n, })
+            None => None
+          }
+        }
+      },
+    )
+  }
+
+  let seen_methods : Map[String, Bool] = Map([])
+  let child_counts : Map[String, Int32] = Map([])
+  let raw_base = args.span.start
+  let ch_vspan = parsed.value_span("children").unwrap_or(span)
+  let ch_rel_ve = ch_vspan.end - raw_base
+  let mut ch_cursor = ch_vspan.start - raw_base
+  for entry in split_entries(parsed.get_str("children").unwrap_or("")) {
+    guard split_pair(entry) is Some(#(name = meth, spec = child_ty)) else {
+      raise err_in_value(
+        args,
+        parsed,
+        span,
+        "children",
+        ch_cursor,
+        entry,
+        "\{attr_name} invalid children entry '\{entry}' (expected method:ChildType)",
+      )
+    }
+    check_method_name(
+      seen_methods,
+      args,
+      parsed,
+      span,
+      "children",
+      ch_cursor,
+      meth,
+      meth,
+      attr_name,
+    )
+    ch_cursor = advance_entry_cursor(args.raw, ch_rel_ve, ch_cursor, entry)
+    let nth : Int32 = child_counts.get(child_ty).unwrap_or(0)
+    child_counts[child_ty] = nth + 1
+    let meth_id = @elab.Ident::raw(meth)
+    let child_t = type_syn(child_ty)
+    let body = if nth == 0 {
+      @graft.quote! { $ast_child_fn(self.syntax) }
+    } else {
+      @graft.quote! {
+        let mut seen = 0
+        for ch in ($ast_children_fn(self.syntax) : Iter[$child_t]) {
+          if seen == $nth {
+            return Some(ch)
+          }
+          seen += 1
+        }
+        None
+      }
+    }
+    items.push(
+      @graft.quote! {
+        $(@elab.Quote::doc("Returns the typed `\{meth}` child node."))$(vis)fn $name_id::$meth_id(self : $name_id) -> $child_t? {
+          $body
+        }
+      },
+    )
+  }
+
+  let lc_vspan = parsed.value_span("list_children").unwrap_or(span)
+  let lc_rel_ve = lc_vspan.end - raw_base
+  let mut lc_cursor = lc_vspan.start - raw_base
+  for entry in split_entries(parsed.get_str("list_children").unwrap_or("")) {
+    guard split_pair(entry) is Some(#(name = meth, spec = child_ty)) else {
+      raise err_in_value(
+        args,
+        parsed,
+        span,
+        "list_children",
+        lc_cursor,
+        entry,
+        "\{attr_name} invalid list_children entry '\{entry}' (expected method:ChildType)",
+      )
+    }
+    check_method_name(
+      seen_methods,
+      args,
+      parsed,
+      span,
+      "list_children",
+      lc_cursor,
+      meth,
+      meth,
+      attr_name,
+    )
+    lc_cursor = advance_entry_cursor(args.raw, lc_rel_ve, lc_cursor, entry)
+    let meth_id = @elab.Ident::raw(meth)
+    let child_t = type_syn(child_ty)
+    items.push(
+      @graft.quote! {
+        $(@elab.Quote::doc("Lazy iterator over all typed `\{meth}` child nodes."))$(vis)fn $name_id::$meth_id(self : $name_id) -> Iter[$child_t] {
+          $ast_children_fn(self.syntax)
+        }
+      },
+    )
+  }
+
+  let tok_counts : Map[String, Int32] = Map([])
+  let tk_vspan = parsed.value_span("tokens").unwrap_or(span)
+  let tk_rel_ve = tk_vspan.end - raw_base
+  let mut tk_cursor = tk_vspan.start - raw_base
+  for entry in split_entries(parsed.get_str("tokens").unwrap_or("")) {
+    guard split_pair(entry) is Some(#(name = meth, spec = tok_kind)) else {
+      raise err_in_value(
+        args,
+        parsed,
+        span,
+        "tokens",
+        tk_cursor,
+        entry,
+        "\{attr_name} invalid tokens entry '\{entry}' (expected method:kind_expr)",
+      )
+    }
+    check_method_name(
+      seen_methods,
+      args,
+      parsed,
+      span,
+      "tokens",
+      tk_cursor,
+      meth,
+      meth,
+      attr_name,
+    )
+    let text_meth = "\{meth}_text"
+    check_method_name(
+      seen_methods,
+      args,
+      parsed,
+      span,
+      "tokens",
+      tk_cursor,
+      text_meth,
+      meth,
+      attr_name,
+    )
+    tk_cursor = advance_entry_cursor(args.raw, tk_rel_ve, tk_cursor, entry)
+    let nth : Int32 = tok_counts.get(tok_kind).unwrap_or(0)
+    tok_counts[tok_kind] = nth + 1
+    let meth_id = @elab.Ident::raw(meth)
+    let text_meth_id = @elab.Ident::raw(text_meth)
+    let tok_e = expr_syn(tok_kind)
+    let tok_body = if nth == 0 {
+      @graft.quote! { self.syntax.first_token_of_kind($tok_e) }
+    } else {
+      @graft.quote! {
+        let target = ($tok_e)
+        let mut seen = 0
+        for tok in self.syntax.tokens() {
+          if tok.kind() == target {
+            if seen == $nth {
+              return Some(tok)
+            }
+            seen += 1
+          }
+        }
+        None
+      }
+    }
+    items.push(
+      @graft.quote! {
+        $(@elab.Quote::doc("Returns the `\{meth}` token child."))$(vis)fn $name_id::$meth_id(self : $name_id) -> $syntax_token_ty? {
+          $tok_body
+        }
+      },
+    )
+    items.push(
+      @graft.quote! {
+        $(@elab.Quote::doc("Returns the source text of the `\{meth}` token child."))$(vis)fn $name_id::$text_meth_id(self : $name_id) -> String? {
+          self.$meth_id().map(fn(t) { t.text() })
+        }
+      },
+    )
+  }
+
+  parsed.record_ide(ctx, target~)
+  @elab.DeclOut::items(
+    @elab.Quote::items(items),
+    detail="ast_node(\{kind_expr})",
+  )
+}
+
+///|
+/// Generates `AstToken` impl and text/range helpers for a red-tree token wrapper
+/// struct holding a `syntax : SyntaxToken` field.
+#graft.decl_elab("ast_token")
+pub fn elab_ast_token(
+  ctx : @elab.DeclCtx,
+  site : @elab.DeclSite,
+) -> @elab.DeclOut raise @elab.ElabFail {
+  guard site is Attr(macro_alias~, target~, args~, span~, ..) else {
+    raise @elab.ElabFail::error(
+      "coppice::ast_token only applies to structs",
+      span=site.span(),
+    )
+  }
+  let attr_name = "\{macro_prefix(macro_alias)}::ast_token"
+  let sv = match target {
+    Struct(sv) => sv
+    _ =>
+      raise @elab.ElabFail::error("\{attr_name} only applies to structs", span~)
+  }
+  let name = sv.name
+  let is_pub = sv.vis.is_pub()
+  let fields = sv.fields
+  guard sv.type_params.is_empty() else {
+    raise @elab.ElabFail::error(
+      "\{attr_name} does not support generic structs",
+      span~,
+    )
+  }
+  guard fields.length() == 1 &&
+    fields[0].name == "syntax" &&
+    is_valid_syntax_ty(fields[0].ty, "SyntaxToken") else {
+    raise @elab.ElabFail::error(
+      "\{attr_name} requires struct '\{name}' to declare exactly one `syntax : SyntaxToken` field",
+      span~,
+    )
+  }
+  let parsed = ast_token_schema(attr_name).parse(args, target~)
+  let kind_expr = parsed.get_str("kind").unwrap_or("").trim().to_owned()
+  guard !kind_expr.is_empty() else {
+    let sp = parsed.value_span("kind").unwrap_or(span)
+    raise @elab.ElabFail::error(
+      "\{attr_name} on '\{name}' requires non-empty `kind=\"...\"`",
+      span=sp,
+    )
+  }
+  let pkg = resolve_pkg_opt(parsed, span, "pkg", "@coppice", attr_name)
+  parsed.record_ide(ctx, target~)
+
+  let name_id = @elab.Ident::raw(name)
+  let vis = vis_pub(is_pub)
+  let kind_e = expr_syn(kind_expr)
+  let ast_token_tr = pkg_sym(pkg, "AstToken")
+  let syntax_token_ty = pkg_sym(pkg, "SyntaxToken")
+  let text_range_ty = pkg_sym(pkg, "TextRange")
+
+  let items : Array[@elab.Quote] = [
+    @graft.quote! {
+      $(vis)impl $ast_token_tr for $name_id with fn can_cast(kind) {
+        kind == ($kind_e)
+      }
+    },
+    @graft.quote! {
+      $(vis)impl $ast_token_tr for $name_id with fn cast(tok) {
+        $name_id::cast(tok)
+      }
+    },
+    @graft.quote! {
+      $(vis)impl $ast_token_tr for $name_id with fn syntax(self) {
+        self.syntax()
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Casts a `SyntaxToken` into `\{name}` if its kind matches."))$(vis)fn $name_id::cast(tok : $syntax_token_ty) -> $name_id? {
+        if tok.kind() == ($kind_e) {
+          Some($name_id::{ syntax: tok, })
+        } else {
+          None
+        }
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Returns the underlying `SyntaxToken`."))$(vis)fn $name_id::syntax(self : $name_id) -> $syntax_token_ty {
+        self.syntax
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Returns this token's exact source text."))$(vis)fn $name_id::text(self : $name_id) -> String {
+        self.syntax.text()
+      }
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Returns this token's UTF-16 `TextRange`."))$(vis)fn $name_id::text_range(self : $name_id) -> $text_range_ty {
+        self.syntax.text_range()
+      }
+    },
+  ]
+  @elab.DeclOut::items(
+    @elab.Quote::items(items),
+    detail="ast_token(\{kind_expr})",
+  )
+}

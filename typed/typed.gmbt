@@ -1,0 +1,271 @@
+///|
+/// Language descriptor connecting a language's strongly-typed `Kind` enum to
+/// `coppice`'s compact `SyntaxKind` tags, trivia classification, and names.
+pub(open) trait SyntaxLang {
+  type Kind : Eq
+  fn kind_to_raw(self : Self, kind : Self::Kind) -> @coppice.SyntaxKind
+  fn kind_from_raw(self : Self, raw : @coppice.SyntaxKind) -> Self::Kind?
+  fn is_trivia(self : Self, kind : Self::Kind) -> Bool
+  fn kind_name(self : Self, kind : Self::Kind) -> String
+}
+
+///|
+/// Decodes a `SyntaxNode`'s raw kind using language `L`.
+#graft.monomorph
+pub fn[L : SyntaxLang] typed_kind(
+  lang : L,
+  node : @coppice.SyntaxNode,
+) -> L::Kind? {
+  lang.kind_from_raw(node.kind())
+}
+
+///|
+/// Decodes a `SyntaxToken`'s raw kind using language `L`.
+#graft.monomorph
+pub fn[L : SyntaxLang] token_kind(
+  lang : L,
+  tok : @coppice.SyntaxToken,
+) -> L::Kind? {
+  lang.kind_from_raw(tok.kind())
+}
+
+///|
+/// Returns `true` when raw `SyntaxKind` decodes to a trivia kind in `L`.
+#graft.monomorph
+pub fn[L : SyntaxLang] is_trivia_raw(
+  lang : L,
+  raw : @coppice.SyntaxKind,
+) -> Bool {
+  match lang.kind_from_raw(raw) {
+    Some(k) => lang.is_trivia(k)
+    None => false
+  }
+}
+
+///|
+/// Returns a raw `SyntaxKind` trivia predicate bound to language `L`, suitable
+/// for passing as `is_trivia=trivia_pred(lang)` to `SyntaxCursor::new`,
+/// `project_row`, and `project_struct`.
+#graft.monomorph
+pub fn[L : SyntaxLang] trivia_pred(lang : L) -> (@coppice.SyntaxKind) -> Bool {
+  fn(raw) {
+    match lang.kind_from_raw(raw) {
+      Some(k) => lang.is_trivia(k)
+      None => false
+    }
+  }
+}
+
+///|
+/// Returns `node`'s UTF-16 `TextRange` with leading/trailing `L::is_trivia`
+/// tokens excluded.
+#graft.monomorph
+pub fn[L : SyntaxLang] trimmed_range(
+  lang : L,
+  node : @coppice.SyntaxNode,
+) -> @coppice.TextRange {
+  node.trimmed_range(
+    fn(raw) {
+      match lang.kind_from_raw(raw) {
+        Some(k) => lang.is_trivia(k)
+        None => false
+      }
+    },
+  )
+}
+
+///|
+/// Returns the first non-trivia leaf token in `node` under language `L`.
+#graft.monomorph
+pub fn[L : SyntaxLang] first_non_trivia(
+  lang : L,
+  node : @coppice.SyntaxNode,
+) -> @coppice.SyntaxToken? {
+  node.first_non_trivia_token(
+    fn(raw) {
+      match lang.kind_from_raw(raw) {
+        Some(k) => lang.is_trivia(k)
+        None => false
+      }
+    },
+  )
+}
+
+///|
+/// Formats an indented CST dump of `node` using language `L`'s `kind_name`.
+#graft.monomorph
+pub fn[L : SyntaxLang] debug_dump(
+  lang : L,
+  node : @coppice.SyntaxNode,
+) -> String {
+  node.debug_dump(
+    fn(raw) {
+      match lang.kind_from_raw(raw) {
+        Some(k) => lang.kind_name(k)
+        None => "UNKNOWN(\{raw.raw()})"
+      }
+    },
+  )
+}
+
+///|
+/// Appends a strongly-typed leaf token to the ambient `GreenNodeBuilder`.
+#graft.monomorph
+pub fn[L : SyntaxLang] emit_token(
+  lang : L,
+  kind : L::Kind,
+  text : String,
+) using (builder : @coppice.GreenNodeBuilder) -> Unit {
+  builder.token(lang.kind_to_raw(kind), text)
+}
+
+///|
+#doc(hidden)
+pub fn build_node_raw(
+  builder : @coppice.GreenNodeBuilder,
+  raw : @coppice.SyntaxKind,
+  body : () -> Unit,
+) -> Unit {
+  builder.start_node(raw)
+  body()
+  builder.finish_node()
+}
+
+///|
+/// Emits a strongly-typed interior node in the ambient `GreenNodeBuilder`,
+/// automatically balancing `start_node` and `finish_node`.
+#graft.monomorph
+pub fn[L : SyntaxLang] build_node(
+  lang : L,
+  kind : L::Kind,
+  body : () -> Unit,
+) using (builder : @coppice.GreenNodeBuilder) -> Unit {
+  build_node_raw(builder, lang.kind_to_raw(kind), body)
+}
+
+///|
+#doc(hidden)
+pub fn reuse_or_build_raw(
+  builder : @coppice.GreenNodeBuilder,
+  reuse : @coppice.ReuseCursor,
+  new_offset : @coppice.TextSize,
+  raw : @coppice.SyntaxKind,
+  lookahead_len~ : @coppice.TextSize = @coppice.TextSize::zero(),
+  build : () -> Unit,
+) -> Bool {
+  match reuse.try_reuse(new_offset, raw, lookahead_len~) {
+    Some(green) => {
+      builder.reuse_node(green)
+      true
+    }
+    None => {
+      builder.start_node(raw)
+      build()
+      builder.finish_node()
+      false
+    }
+  }
+}
+
+///|
+/// Incremental reparse combinator: attempts to reuse an undamaged `GreenNode`
+/// of `kind` at `new_offset` from the ambient `ReuseCursor`; on a hit, appends
+/// it verbatim via `builder.reuse_node` and returns `true`, otherwise executes
+/// `build` inside a fresh node of `kind` and returns `false`.
+#graft.monomorph
+pub fn[L : SyntaxLang] reuse_or_build(
+  lang : L,
+  new_offset : @coppice.TextSize,
+  kind : L::Kind,
+  lookahead_len~ : @coppice.TextSize = @coppice.TextSize::zero(),
+  build : () -> Unit,
+) using (
+  builder : @coppice.GreenNodeBuilder,
+  reuse : @coppice.ReuseCursor,
+) -> Bool {
+  reuse_or_build_raw(
+    builder,
+    reuse,
+    new_offset,
+    lang.kind_to_raw(kind),
+    lookahead_len~,
+    build,
+  )
+}
+
+///|
+#doc(hidden)
+#graft.monomorph
+pub fn[V] project_field(cursor : SyntaxCursor) -> V? {
+  #inline match V {
+    Option[U] => Some(cursor.parse_optional(fn(c) { project_field[U](c) }))
+    Array[U] => Some(cursor.parse_many(fn(c) { project_field[U](c) }))
+    Sub : NamedTuple => project_cursor[Sub](cursor)
+    _ => {
+      let out : V? = FromSyntax::from_syntax(cursor)
+      out
+    }
+  }
+}
+
+///|
+#doc(hidden)
+#graft.monomorph
+pub fn[R : NamedTuple] project_cursor_fields(cursor : SyntaxCursor) -> R? {
+  #inline match R {
+    #() => Some(#())
+    #(K : V, ..Rest) =>
+      match project_field[V](cursor) {
+        None => None
+        Some(head) =>
+          match project_cursor_fields[Rest](cursor) {
+            None => None
+            Some(tail) => Some(@tuple.cons_named[K](head, tail))
+          }
+      }
+  }
+}
+
+///|
+#doc(hidden)
+#graft.monomorph
+pub fn[R : NamedTuple] project_cursor(cursor : SyntaxCursor) -> R? {
+  cursor.parse_optional(fn(c) { project_cursor_fields[R](c) })
+}
+
+///|
+/// Projects a prefix of `node`'s non-trivia children into a strongly-typed
+/// `NamedTuple` row `R`, supporting `FromSyntax` leaves, `Option[U]`,
+/// `Array[U]`, and nested `NamedTuple` sub-rows with atomic rollback on
+/// partial mismatch. Trailing unconsumed children are ignored.
+#graft.monomorph
+pub fn[R : NamedTuple] project_row(
+  node : @coppice.SyntaxNode,
+  is_trivia~ : (@coppice.SyntaxKind) -> Bool = fn(_) { false },
+) -> R? {
+  let cursor = SyntaxCursor::new(node, is_trivia~)
+  project_cursor[R](cursor)
+}
+
+///|
+/// Projects a prefix of `node`'s non-trivia children into any accessible
+/// `pub(all) struct` `T` whose fields are `FromSyntax` leaves, `Option[U]`,
+/// `Array[U]`, or nested `NamedTuple` sub-rows with atomic rollback on partial
+/// mismatch. Trailing unconsumed children are ignored.
+#graft.monomorph
+pub fn[T] project_struct(
+  node : @coppice.SyntaxNode,
+  is_trivia~ : (@coppice.SyntaxKind) -> Bool = fn(_) { false },
+) -> T? {
+  #inline match FromStruct[T] {
+    R : NamedTuple =>
+      match project_row[R](node, is_trivia~) {
+        Some(row) => Some(@tuple.to_struct[T](row))
+        None => None
+      }
+    _ =>
+      @graft.compile_error!(
+        "project_struct requires an accessible pub(all) record struct",
+      )
+  }
+}

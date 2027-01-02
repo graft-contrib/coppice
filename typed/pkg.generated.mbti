@@ -1,0 +1,38 @@
+// Generated file, DON'T EDIT IT
+package "graft-contrib/coppice/typed"
+
+import {
+  "graft-contrib/coppice",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type SyntaxCursor
+pub fn SyntaxCursor::is_exhausted(Self) -> Bool
+pub fn SyntaxCursor::mark(Self) -> Int32
+pub fn SyntaxCursor::new(@coppice.SyntaxNode, is_trivia? : (@coppice.SyntaxKind) -> Bool) -> Self
+pub fn[T] SyntaxCursor::parse_many(Self, (Self) -> T?) -> Array[T]
+pub fn[T] SyntaxCursor::parse_optional(Self, (Self) -> T?) -> T?
+pub fn SyntaxCursor::remaining(Self) -> Int32
+pub fn SyntaxCursor::restore(Self, Int32) -> Unit
+pub fn SyntaxCursor::take_node(Self) -> @coppice.SyntaxNode?
+pub fn SyntaxCursor::take_node_matching(Self, (@coppice.SyntaxKind) -> Bool) -> @coppice.SyntaxNode?
+pub fn SyntaxCursor::take_token(Self) -> @coppice.SyntaxToken?
+pub fn SyntaxCursor::take_token_matching(Self, (@coppice.SyntaxKind) -> Bool) -> @coppice.SyntaxToken?
+
+// Type aliases
+
+// Traits
+pub(open) trait FromSyntax {
+  fn from_syntax(SyntaxCursor) -> Self?
+}
+pub impl FromSyntax for Bool
+pub impl FromSyntax for Int32
+pub impl FromSyntax for String
+pub impl[T : FromSyntax] FromSyntax for T?
+pub impl FromSyntax for @coppice.SyntaxNode
+pub impl FromSyntax for @coppice.SyntaxToken
+pub impl[T : FromSyntax] FromSyntax for Array[T]

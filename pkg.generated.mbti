@@ -1,0 +1,434 @@
+// Generated file, DON'T EDIT IT
+package "graft-contrib/coppice"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn apply_edits(String, ArrayView[TextEdit]) -> String raise CoppiceError
+
+pub fn apply_sequential_edits(String, ArrayView[TextEdit]) -> String raise CoppiceError
+
+pub fn[N : AstNode] ast_ancestor(SyntaxNode) -> N?
+
+pub fn[N : AstNode] ast_child(SyntaxNode) -> N?
+
+pub fn[N : AstNode] ast_children(SyntaxNode) -> Iter[N]
+
+pub fn[T : AstToken] ast_token(SyntaxNode) -> T?
+
+pub fn diff_trees(GreenNode, GreenNode) -> Array[TextEdit]
+
+pub fn map_offset_backward(TextSize, ArrayView[TextEdit]) -> TextSize raise CoppiceError
+
+pub fn map_offset_forward(TextSize, ArrayView[TextEdit]) -> TextSize raise CoppiceError
+
+pub fn map_range_backward(TextRange, ArrayView[TextEdit]) -> TextRange raise CoppiceError
+
+pub fn map_range_forward(TextRange, ArrayView[TextEdit]) -> TextRange raise CoppiceError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror CoppiceError {
+  OverlappingEdits(TextRange, TextRange)
+  EditOutOfBounds(TextRange, TextSize)
+  ForeignElement
+  InvalidRootEdit
+}
+pub impl Show for CoppiceError
+
+// Types and methods
+type AstPtr[N]
+pub fn[N : AstNode] AstPtr::new(N) -> Self[N]
+pub fn[N] AstPtr::syntax_node_ptr(Self[N]) -> SyntaxNodePtr
+pub fn[N : AstNode] AstPtr::to_node(Self[N], SyntaxNode) -> N?
+pub impl[N] Compare for AstPtr[N]
+pub impl[N] Eq for AstPtr[N]
+pub impl[N] Hash for AstPtr[N]
+pub impl[N] @debug.Debug for AstPtr[N]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CacheStats {
+  token_hits : Int32
+  token_misses : Int32
+  node_hits : Int32
+  node_misses : Int32
+  evictions : Int32
+}
+pub fn CacheStats::node_hit_rate(Self) -> Double
+pub fn CacheStats::token_hit_rate(Self) -> Double
+
+#derive(Eq, @debug.Debug)
+type Checkpoint
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum Direction {
+  Next
+  Prev
+}
+
+#derive(Eq, @debug.Debug)
+pub enum ElementWalkEvent {
+  Enter(SyntaxElement)
+  Leave(SyntaxElement)
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub enum GreenChild {
+  Node(rel_offset~ : TextSize, node~ : GreenNode)
+  Token(rel_offset~ : TextSize, token~ : GreenToken)
+}
+pub fn GreenChild::as_node(Self) -> GreenNode?
+pub fn GreenChild::as_token(Self) -> GreenToken?
+pub fn GreenChild::hash64(Self) -> UInt64
+pub fn GreenChild::kind(Self) -> SyntaxKind
+pub fn GreenChild::rel_offset(Self) -> TextSize
+pub fn GreenChild::text_len(Self) -> TextSize
+pub fn GreenChild::to_element(Self) -> GreenElement
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum GreenElement {
+  Node(GreenNode)
+  Token(GreenToken)
+}
+pub fn GreenElement::as_node(Self) -> GreenNode?
+pub fn GreenElement::as_token(Self) -> GreenToken?
+pub fn GreenElement::hash64(Self) -> UInt64
+pub fn GreenElement::kind(Self) -> SyntaxKind
+pub fn GreenElement::text_len(Self) -> TextSize
+
+type GreenNode
+pub fn GreenNode::child_at(Self, Int32) -> GreenChild?
+pub fn GreenNode::child_at_offset(Self, TextSize) -> (Int32, GreenChild)?
+pub fn GreenNode::children(Self) -> Iter[GreenChild]
+pub fn GreenNode::children_count(Self) -> Int32
+pub fn GreenNode::hash64(Self) -> UInt64
+pub fn GreenNode::insert_child(Self, Int32, GreenElement, cache? : NodeCache) -> Self
+pub fn GreenNode::kind(Self) -> SyntaxKind
+pub fn GreenNode::new(SyntaxKind, ArrayView[GreenElement]) -> Self
+pub fn GreenNode::remove_child(Self, Int32, cache? : NodeCache) -> Self
+pub fn GreenNode::replace_child(Self, Int32, GreenElement, cache? : NodeCache) -> Self
+pub fn GreenNode::splice_children(Self, Int32, Int32, ArrayView[GreenElement], cache? : NodeCache) -> Self
+pub fn GreenNode::text(Self) -> String
+pub fn GreenNode::text_len(Self) -> TextSize
+pub fn GreenNode::with_kind(Self, SyntaxKind, cache? : NodeCache) -> Self
+pub impl Eq for GreenNode
+pub impl Hash for GreenNode
+pub impl Show for GreenNode
+pub impl @debug.Debug for GreenNode
+
+type GreenNodeBuilder
+pub fn GreenNodeBuilder::checkpoint(Self) -> Checkpoint
+pub fn GreenNodeBuilder::clear(Self) -> Unit
+pub fn GreenNodeBuilder::current_depth(Self) -> Int32
+pub fn GreenNodeBuilder::finish(Self) -> GreenNode
+pub fn GreenNodeBuilder::finish_node(Self) -> Unit
+pub fn GreenNodeBuilder::finish_with_cache(Self) -> (GreenNode, NodeCache)
+pub fn GreenNodeBuilder::new() -> Self
+pub fn GreenNodeBuilder::reuse_element(Self, GreenElement) -> Unit
+pub fn GreenNodeBuilder::reuse_node(Self, GreenNode) -> Unit
+pub fn GreenNodeBuilder::reuse_token(Self, GreenToken) -> Unit
+pub fn GreenNodeBuilder::start_node(Self, SyntaxKind) -> Unit
+pub fn GreenNodeBuilder::start_node_at(Self, Checkpoint, SyntaxKind) -> Unit
+pub fn GreenNodeBuilder::token(Self, SyntaxKind, String) -> Unit
+pub fn GreenNodeBuilder::with_cache(NodeCache) -> Self
+
+type GreenToken
+pub fn GreenToken::hash64(Self) -> UInt64
+pub fn GreenToken::kind(Self) -> SyntaxKind
+pub fn GreenToken::new(SyntaxKind, String) -> Self
+pub fn GreenToken::text(Self) -> String
+pub fn GreenToken::text_len(Self) -> TextSize
+pub impl Eq for GreenToken
+pub impl Hash for GreenToken
+pub impl Show for GreenToken
+pub impl @debug.Debug for GreenToken
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct LineCol {
+  line : Int32
+  col : Int32
+}
+pub fn LineCol::col_1based(Self) -> Int32
+pub fn LineCol::line_1based(Self) -> Int32
+pub fn LineCol::new(Int32, Int32) -> Self
+pub impl Show for LineCol
+
+type LineIndex
+pub fn LineIndex::is_ascii_only(Self) -> Bool
+pub fn LineIndex::is_line_ascii(Self, Int32) -> Bool
+pub fn LineIndex::line_col(Self, TextSize) -> LineCol
+pub fn LineIndex::line_col_utf32(Self, TextSize, String) -> LineCol
+pub fn LineIndex::line_col_utf8(Self, TextSize, String) -> LineCol
+pub fn LineIndex::line_count(Self) -> Int32
+pub fn LineIndex::line_len(Self, Int32) -> TextSize?
+pub fn LineIndex::line_range(Self, Int32) -> TextRange?
+pub fn LineIndex::line_range_trimmed(Self, Int32) -> TextRange?
+pub fn LineIndex::line_text(Self, Int32, String) -> StringView?
+pub fn LineIndex::line_text_trimmed(Self, Int32, String) -> StringView?
+pub fn LineIndex::new(String) -> Self
+pub fn LineIndex::offset(Self, LineCol) -> TextSize?
+pub fn LineIndex::offset_clamped(Self, LineCol) -> TextSize
+pub fn LineIndex::offset_from_utf32(Self, LineCol, String) -> TextSize?
+pub fn LineIndex::offset_from_utf8(Self, LineCol, String) -> TextSize?
+pub fn LineIndex::range(Self, TextRange) -> (LineCol, LineCol)
+pub fn LineIndex::text_len(Self) -> Int32
+pub fn LineIndex::text_range(Self, LineCol, LineCol) -> TextRange?
+pub fn LineIndex::text_range_clamped(Self, LineCol, LineCol) -> TextRange
+
+type NodeCache
+pub fn NodeCache::clear(Self) -> Unit
+pub fn NodeCache::new(max_nodes? : Int32, max_tokens? : Int32) -> Self
+pub fn NodeCache::node(Self, SyntaxKind, ArrayView[GreenElement]) -> GreenNode
+pub fn NodeCache::node_count(Self) -> Int32
+pub fn NodeCache::reset_stats(Self) -> Unit
+pub fn NodeCache::stats(Self) -> CacheStats
+pub fn NodeCache::token(Self, SyntaxKind, String) -> GreenToken
+pub fn NodeCache::token_count(Self) -> Int32
+pub fn NodeCache::total_node_count(Self) -> Int32
+pub fn NodeCache::total_token_count(Self) -> Int32
+
+type ReuseCursor
+pub fn ReuseCursor::can_reuse_with_lookahead(Self, TextSize, SyntaxKind, TextSize) -> Bool
+pub fn ReuseCursor::lookahead_high_water(Self) -> TextSize
+pub fn ReuseCursor::new(GreenNode, ArrayView[TextEdit], strict_boundary? : Bool) -> Self raise CoppiceError
+pub fn ReuseCursor::old_offset_of(Self, TextSize) -> TextSize?
+pub fn ReuseCursor::record_lookahead(Self, TextSize) -> Unit
+pub fn ReuseCursor::reset_lookahead(Self, offset? : TextSize) -> Unit
+pub fn ReuseCursor::safe_reuse_end(Self, TextSize) -> TextSize?
+pub fn ReuseCursor::try_reuse(Self, TextSize, SyntaxKind, lookahead_len? : TextSize) -> GreenNode?
+pub fn ReuseCursor::try_reuse_any(Self, TextSize, lookahead_len? : TextSize) -> GreenNode?
+
+type SyntaxEditor
+pub fn SyntaxEditor::clear(Self) -> Unit
+pub fn SyntaxEditor::delete(Self, SyntaxElement) -> Unit
+pub fn SyntaxEditor::edit_count(Self) -> Int32
+pub fn SyntaxEditor::finish(Self, cache? : NodeCache) -> GreenNode raise CoppiceError
+pub fn SyntaxEditor::insert_after(Self, SyntaxElement, ArrayView[GreenElement]) -> Unit
+pub fn SyntaxEditor::insert_before(Self, SyntaxElement, ArrayView[GreenElement]) -> Unit
+pub fn SyntaxEditor::is_empty(Self) -> Bool
+pub fn SyntaxEditor::new(SyntaxNode) -> Self
+pub fn SyntaxEditor::replace(Self, SyntaxElement, GreenElement) -> Unit
+pub fn SyntaxEditor::replace_with_many(Self, SyntaxElement, ArrayView[GreenElement]) -> Unit
+
+#derive(Eq, Hash, @debug.Debug)
+pub enum SyntaxElement {
+  Node(SyntaxNode)
+  Token(SyntaxToken)
+}
+pub fn SyntaxElement::ancestors(Self) -> Iter[SyntaxNode]
+pub fn SyntaxElement::as_node(Self) -> SyntaxNode?
+pub fn SyntaxElement::as_token(Self) -> SyntaxToken?
+pub fn SyntaxElement::index(Self) -> Int32
+pub fn SyntaxElement::kind(Self) -> SyntaxKind
+pub fn SyntaxElement::next_sibling_or_token(Self) -> Self?
+pub fn SyntaxElement::parent(Self) -> SyntaxNode?
+pub fn SyntaxElement::prev_sibling_or_token(Self) -> Self?
+pub fn SyntaxElement::replace_with(Self, GreenElement, cache? : NodeCache) -> GreenNode
+pub fn SyntaxElement::root(Self) -> SyntaxNode
+pub fn SyntaxElement::text(Self) -> String
+pub fn SyntaxElement::text_len(Self) -> TextSize
+pub fn SyntaxElement::text_range(Self) -> TextRange
+pub impl Show for SyntaxElement
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+type SyntaxKind
+pub fn SyntaxKind::new(Int32) -> Self
+pub fn SyntaxKind::raw(Self) -> Int32
+pub impl Show for SyntaxKind
+
+type SyntaxNode
+pub fn SyntaxNode::ancestors(Self) -> Iter[Self]
+pub fn SyntaxNode::child_at(Self, Int32) -> SyntaxElement?
+pub fn SyntaxNode::children(Self) -> Iter[Self]
+pub fn SyntaxNode::children_count(Self) -> Int32
+pub fn SyntaxNode::children_of_kind(Self, SyntaxKind) -> Iter[Self]
+pub fn SyntaxNode::children_with_tokens(Self) -> Iter[SyntaxElement]
+pub fn SyntaxNode::covering_element(Self, TextRange) -> SyntaxElement
+pub fn SyntaxNode::covering_node(Self, TextRange) -> Self
+pub fn SyntaxNode::debug_dump(Self, (SyntaxKind) -> String) -> String
+pub fn SyntaxNode::depth(Self) -> Int32
+pub fn SyntaxNode::descendants(Self) -> Iter[Self]
+pub fn SyntaxNode::descendants_with_tokens(Self) -> Iter[SyntaxElement]
+pub fn SyntaxNode::first_child(Self) -> Self?
+pub fn SyntaxNode::first_child_of_kind(Self, SyntaxKind) -> Self?
+pub fn SyntaxNode::first_child_or_token(Self) -> SyntaxElement?
+pub fn SyntaxNode::first_leaf_token(Self) -> SyntaxToken?
+pub fn SyntaxNode::first_non_trivia_token(Self, (SyntaxKind) -> Bool) -> SyntaxToken?
+pub fn SyntaxNode::first_token(Self) -> SyntaxToken?
+pub fn SyntaxNode::first_token_of_kind(Self, SyntaxKind) -> SyntaxToken?
+pub fn SyntaxNode::green(Self) -> GreenNode
+pub fn SyntaxNode::index(Self) -> Int32
+pub fn SyntaxNode::kind(Self) -> SyntaxKind
+pub fn SyntaxNode::last_child(Self) -> Self?
+pub fn SyntaxNode::last_child_or_token(Self) -> SyntaxElement?
+pub fn SyntaxNode::last_leaf_token(Self) -> SyntaxToken?
+pub fn SyntaxNode::last_non_trivia_token(Self, (SyntaxKind) -> Bool) -> SyntaxToken?
+pub fn SyntaxNode::last_token(Self) -> SyntaxToken?
+pub fn SyntaxNode::leaf_tokens(Self) -> Iter[SyntaxToken]
+pub fn SyntaxNode::new_root(GreenNode) -> Self
+pub fn SyntaxNode::next_sibling(Self) -> Self?
+pub fn SyntaxNode::next_sibling_of_kind(Self, SyntaxKind) -> Self?
+pub fn SyntaxNode::next_sibling_or_token(Self) -> SyntaxElement?
+pub fn SyntaxNode::parent(Self) -> Self?
+pub fn SyntaxNode::parent_of_kind(Self, SyntaxKind) -> Self?
+pub fn SyntaxNode::preorder(Self) -> Iter[WalkEvent]
+pub fn SyntaxNode::preorder_with_tokens(Self) -> Iter[ElementWalkEvent]
+pub fn SyntaxNode::prev_sibling(Self) -> Self?
+pub fn SyntaxNode::prev_sibling_of_kind(Self, SyntaxKind) -> Self?
+pub fn SyntaxNode::prev_sibling_or_token(Self) -> SyntaxElement?
+pub fn SyntaxNode::replace_with(Self, GreenNode, cache? : NodeCache) -> GreenNode
+pub fn SyntaxNode::root(Self) -> Self
+pub fn SyntaxNode::siblings(Self, Direction) -> Iter[Self]
+pub fn SyntaxNode::siblings_with_tokens(Self, Direction) -> Iter[SyntaxElement]
+pub fn SyntaxNode::splice_children(Self, Int32, Int32, ArrayView[GreenElement], cache? : NodeCache) -> GreenNode
+pub fn SyntaxNode::syntax_text(Self) -> SyntaxText
+pub fn SyntaxNode::text(Self) -> String
+pub fn SyntaxNode::text_len(Self) -> TextSize
+pub fn SyntaxNode::text_range(Self) -> TextRange
+pub fn SyntaxNode::to_element(Self) -> SyntaxElement
+pub fn SyntaxNode::token_at_offset(Self, TextSize) -> TokenAtOffset
+pub fn SyntaxNode::tokens(Self) -> Iter[SyntaxToken]
+pub fn SyntaxNode::trimmed_range(Self, (SyntaxKind) -> Bool) -> TextRange
+pub impl Eq for SyntaxNode
+pub impl Hash for SyntaxNode
+pub impl Show for SyntaxNode
+pub impl @debug.Debug for SyntaxNode
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+type SyntaxNodePtr
+pub fn SyntaxNodePtr::from_parts(SyntaxKind, TextRange, UInt64) -> Self
+pub fn SyntaxNodePtr::kind(Self) -> SyntaxKind
+pub fn SyntaxNodePtr::new(SyntaxNode) -> Self
+pub fn SyntaxNodePtr::root_hash(Self) -> UInt64
+pub fn SyntaxNodePtr::text_range(Self) -> TextRange
+pub fn SyntaxNodePtr::to_node(Self, SyntaxNode) -> SyntaxNode?
+
+type SyntaxText
+pub fn SyntaxText::contains_char(Self, Char) -> Bool
+pub fn SyntaxText::equals_str(Self, String) -> Bool
+pub fn SyntaxText::for_each_chunk(Self, (String) -> Unit) -> Unit
+pub fn SyntaxText::is_empty(Self) -> Bool
+pub fn SyntaxText::length(Self) -> TextSize
+pub fn SyntaxText::to_string(Self) -> String
+pub impl Eq for SyntaxText
+pub impl Show for SyntaxText
+pub impl @debug.Debug for SyntaxText
+
+type SyntaxToken
+pub fn SyntaxToken::ancestors(Self) -> Iter[SyntaxNode]
+pub fn SyntaxToken::green(Self) -> GreenToken
+pub fn SyntaxToken::index(Self) -> Int32
+pub fn SyntaxToken::kind(Self) -> SyntaxKind
+pub fn SyntaxToken::next_non_trivia_token(Self, (SyntaxKind) -> Bool) -> Self?
+pub fn SyntaxToken::next_sibling_or_token(Self) -> SyntaxElement?
+pub fn SyntaxToken::next_token(Self) -> Self?
+pub fn SyntaxToken::parent(Self) -> SyntaxNode
+pub fn SyntaxToken::prev_non_trivia_token(Self, (SyntaxKind) -> Bool) -> Self?
+pub fn SyntaxToken::prev_sibling_or_token(Self) -> SyntaxElement?
+pub fn SyntaxToken::prev_token(Self) -> Self?
+pub fn SyntaxToken::replace_with(Self, GreenToken, cache? : NodeCache) -> GreenNode
+pub fn SyntaxToken::root(Self) -> SyntaxNode
+pub fn SyntaxToken::siblings_with_tokens(Self, Direction) -> Iter[SyntaxElement]
+pub fn SyntaxToken::text(Self) -> String
+pub fn SyntaxToken::text_len(Self) -> TextSize
+pub fn SyntaxToken::text_range(Self) -> TextRange
+pub fn SyntaxToken::to_element(Self) -> SyntaxElement
+pub impl Eq for SyntaxToken
+pub impl Hash for SyntaxToken
+pub impl Show for SyntaxToken
+pub impl @debug.Debug for SyntaxToken
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct TextEdit {
+  range : TextRange
+  replacement : String
+}
+pub fn TextEdit::delete(TextRange) -> Self
+pub fn TextEdit::insert(TextSize, String) -> Self
+pub fn TextEdit::is_noop(Self) -> Bool
+pub fn TextEdit::len_delta(Self) -> Int32
+pub fn TextEdit::new(TextRange, String) -> Self
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+type TextRange
+pub fn TextRange::add_offset(Self, TextSize) -> Self
+pub fn TextRange::at(TextSize, TextSize) -> Self
+pub fn TextRange::checked_add_offset(Self, TextSize) -> Self?
+pub fn TextRange::checked_at(TextSize, TextSize) -> Self?
+pub fn TextRange::checked_new(TextSize, TextSize) -> Self?
+pub fn TextRange::checked_slice(Self, String) -> StringView?
+pub fn TextRange::checked_sub_offset(Self, TextSize) -> Self?
+pub fn TextRange::clamp_offset(Self, TextSize) -> TextSize
+pub fn TextRange::contains(Self, TextSize) -> Bool
+pub fn TextRange::contains_inclusive(Self, TextSize) -> Bool
+pub fn TextRange::contains_range(Self, Self) -> Bool
+pub fn TextRange::cover(Self, Self) -> Self
+pub fn TextRange::cover_offset(Self, TextSize) -> Self
+pub fn TextRange::empty(TextSize) -> Self
+pub fn TextRange::end(Self) -> TextSize
+pub fn TextRange::intersect(Self, Self) -> Self?
+pub fn TextRange::is_empty(Self) -> Bool
+pub fn TextRange::length(Self) -> TextSize
+pub fn TextRange::new(TextSize, TextSize) -> Self
+pub fn TextRange::overlaps(Self, Self) -> Bool
+pub fn TextRange::slice(Self, String) -> StringView
+pub fn TextRange::start(Self) -> TextSize
+pub fn TextRange::sub_offset(Self, TextSize) -> Self
+pub fn TextRange::subtract(Self, Self) -> Self?
+pub fn TextRange::up_to(TextSize) -> Self
+pub impl Show for TextRange
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+type TextSize
+pub fn TextSize::checked_add(Self, Self) -> Self?
+pub fn TextSize::checked_from_int(Int32) -> Self?
+pub fn TextSize::checked_sub(Self, Self) -> Self?
+pub fn TextSize::from_int(Int32) -> Self
+pub fn TextSize::is_zero(Self) -> Bool
+pub fn TextSize::of(String) -> Self
+pub fn TextSize::saturating_sub(Self, Self) -> Self
+pub fn TextSize::to_int(Self) -> Int32
+pub fn TextSize::zero() -> Self
+pub impl Add for TextSize
+pub impl Show for TextSize
+pub impl Sub for TextSize
+
+#derive(Eq, @debug.Debug)
+pub enum TokenAtOffset {
+  None
+  Single(SyntaxToken)
+  Between(SyntaxToken, SyntaxToken)
+}
+pub fn TokenAtOffset::iter(Self) -> Iter[SyntaxToken]
+pub fn TokenAtOffset::left_biased(Self) -> SyntaxToken?
+pub fn[U] TokenAtOffset::map(Self, (SyntaxToken) -> U) -> (U?, U?)
+pub fn TokenAtOffset::right_biased(Self) -> SyntaxToken?
+pub fn TokenAtOffset::single(Self) -> SyntaxToken?
+
+#derive(Eq, @debug.Debug)
+pub enum WalkEvent {
+  Enter(SyntaxNode)
+  Leave(SyntaxNode)
+}
+
+// Type aliases
+
+// Traits
+pub(open) trait AstNode {
+  fn can_cast(SyntaxKind) -> Bool
+  fn cast(SyntaxNode) -> Self?
+  fn syntax(Self) -> SyntaxNode
+}
+
+pub(open) trait AstToken {
+  fn can_cast(SyntaxKind) -> Bool
+  fn cast(SyntaxToken) -> Self?
+  fn syntax(Self) -> SyntaxToken
+}
+
+pub(open) trait Language {
+  fn kind_from_raw(SyntaxKind) -> Self
+  fn kind_to_raw(Self) -> SyntaxKind
+}

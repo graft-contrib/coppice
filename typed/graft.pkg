@@ -1,0 +1,10 @@
+// Public API exposes Graft associated-type traits, NamedTuple/FromStruct projection, and using/given builders.
+mbt_compat = "off"
+
+uses {
+  "graft-lang/std/tuple",
+}
+
+uses {
+  "graft-lang/std/tuple",
+} for "test"

@@ -1,0 +1,445 @@
+///|
+#derive(Eq, Debug)
+#@coppice.syntax_kinds
+pub enum MiniKind {
+  Root
+  LetStmt
+  ArgList
+  Ident
+  IntLit
+  Eq
+  Semi
+  Ws
+}
+
+///|
+enum MiniLang {
+  MiniLang
+}
+
+///|
+impl SyntaxLang for MiniLang {
+  type Kind = MiniKind
+  fn kind_to_raw(_self, k) {
+    k.to_raw()
+  }
+  fn kind_from_raw(_self, raw) {
+    MiniKind::from_raw(raw)
+  }
+  fn is_trivia(_self, k) {
+    k == Ws
+  }
+  fn kind_name(_self, k) {
+    k.kind_name()
+  }
+}
+
+///|
+#derive(Eq, Debug)
+#@coppice.ast_node(
+  kind="MiniKind::ArgList.to_raw()",
+  tokens="first_ident:MiniKind::Ident.to_raw()",
+  from_syntax=true,
+  typed_pkg=""
+)
+pub struct ArgListAst {
+  syntax : @coppice.SyntaxNode
+}
+
+///|
+#derive(Eq, Debug)
+#@coppice.ast_node(
+  kind="MiniKind::LetStmt.to_raw()",
+  children="args:ArgListAst",
+  tokens="name:MiniKind::Ident.to_raw();value:MiniKind::IntLit.to_raw()",
+  from_syntax=true,
+  typed_pkg=""
+)
+pub struct LetStmtAst {
+  syntax : @coppice.SyntaxNode
+}
+
+///|
+#derive(Eq, Debug)
+#@coppice.ast_node(
+  kind="MiniKind::Root.to_raw()",
+  list_children="stmts:LetStmtAst"
+)
+pub struct RootAst {
+  syntax : @coppice.SyntaxNode
+}
+
+///|
+#derive(Eq, Debug)
+#@coppice.ast_token(kind="MiniKind::Ident.to_raw()")
+pub struct IdentToken {
+  syntax : @coppice.SyntaxToken
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct SimpleBinding {
+  name : String
+  eq : @coppice.SyntaxToken
+  value : Int32
+  semi : String
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct LetBinding {
+  name : String
+  eq : @coppice.SyntaxToken
+  value : Int32
+  args : ArgListAst?
+  semi : String
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct ProgramBindings {
+  stmts : Array[LetStmtAst]
+}
+
+///|
+fn build_let_stmt_body(lang : MiniLang, name : String, value : String) using (
+  builder : @coppice.GreenNodeBuilder,
+) -> Unit {
+  emit_token(lang, Ident, name)
+  emit_token(lang, Ws, " ")
+  emit_token(lang, Eq, "=")
+  emit_token(lang, Ws, " ")
+  emit_token(lang, IntLit, value)
+  emit_token(lang, Semi, ";")
+}
+
+///|
+fn build_let_stmt(lang : MiniLang, name : String, value : String) using (
+  builder : @coppice.GreenNodeBuilder,
+) -> Unit {
+  build_node(lang, LetStmt, () => build_let_stmt_body(lang, name, value))
+}
+
+///|
+test "syntax_kinds, ast_node, ast_token, and SyntaxLang end-to-end" {
+  let lang : MiniLang = MiniLang
+  given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+  build_node(
+    lang,
+    Root,
+    () => {
+      emit_token(lang, Ws, "  ")
+      build_node(
+        lang,
+        LetStmt,
+        () => {
+          emit_token(lang, Ident, "alpha")
+          emit_token(lang, Ws, " ")
+          emit_token(lang, Eq, "=")
+          emit_token(lang, Ws, " ")
+          emit_token(lang, IntLit, "42")
+          build_node(lang, ArgList, () => emit_token(lang, Ident, "tag"))
+          emit_token(lang, Semi, ";")
+        },
+      )
+      emit_token(lang, Ws, "\n")
+      build_let_stmt(lang, "beta", "7")
+      emit_token(lang, Ws, " ")
+    },
+  )
+  let green = builder.finish()
+  let root_node = @coppice.SyntaxNode::new_root(green)
+  assert_eq(typed_kind(lang, root_node), Some(MiniKind::Root))
+  assert_eq(first_non_trivia(lang, root_node).unwrap().text(), "alpha")
+  let trimmed = trimmed_range(lang, root_node)
+  assert_eq(
+    trimmed.slice(root_node.text()).to_owned(),
+    "alpha = 42tag;\nbeta = 7;",
+  )
+  let dump = debug_dump(lang, root_node)
+  assert_true(dump.contains("Root@"))
+  assert_true(dump.contains("LetStmt@"))
+
+  let root_ast = RootAst::cast(root_node).unwrap()
+  let stmts : Array[LetStmtAst] = root_ast.stmts().collect()
+  assert_eq(stmts.length(), 2)
+  assert_eq(stmts[0].name_text(), Some("alpha"))
+  assert_eq(stmts[0].value_text(), Some("42"))
+  assert_eq(stmts[0].args().unwrap().first_ident_text(), Some("tag"))
+  assert_eq(stmts[1].name_text(), Some("beta"))
+  assert_eq(stmts[1].args(), None)
+
+  let ptr = stmts[1].ptr()
+  assert_eq(ptr.to_node(root_node), Some(stmts[1]))
+
+  let ident_tok : IdentToken = @coppice.ast_token(stmts[0].syntax()).unwrap()
+  assert_eq(ident_tok.text(), "alpha")
+}
+
+///|
+test "unified project_row and project_struct handle structs, Option, Array, and prefix matching" {
+  let lang : MiniLang = MiniLang
+  given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+  build_node(
+    lang,
+    Root,
+    () => {
+      build_node(
+        lang,
+        LetStmt,
+        () => {
+          emit_token(lang, Ident, "count")
+          emit_token(lang, Ws, " ")
+          emit_token(lang, Eq, "=")
+          emit_token(lang, Ws, " ")
+          emit_token(lang, IntLit, "99")
+          build_node(lang, ArgList, () => emit_token(lang, Ident, "flag"))
+          emit_token(lang, Semi, ";")
+        },
+      )
+      emit_token(lang, Ws, "\n")
+      build_let_stmt(lang, "next", "-15")
+    },
+  )
+  let root_node = @coppice.SyntaxNode::new_root(builder.finish())
+  let is_ws = trivia_pred(lang)
+
+  let prog : ProgramBindings = project_struct[ProgramBindings](
+    root_node,
+    is_trivia=is_ws,
+  ).unwrap()
+  assert_eq(prog.stmts.length(), 2)
+
+  let b0 : LetBinding = project_struct[LetBinding](
+    prog.stmts[0].syntax(),
+    is_trivia=is_ws,
+  ).unwrap()
+  assert_eq(b0.name, "count")
+  assert_eq(b0.eq.text(), "=")
+  assert_eq(b0.value, 99)
+  assert_eq(b0.args.unwrap().first_ident_text(), Some("flag"))
+  assert_eq(b0.semi, ";")
+
+  let b1 : SimpleBinding = project_struct[SimpleBinding](
+    prog.stmts[1].syntax(),
+    is_trivia=is_ws,
+  ).unwrap()
+  assert_eq(b1.name, "next")
+  assert_eq(b1.eq.text(), "=")
+  assert_eq(b1.value, -15)
+  assert_eq(b1.semi, ";")
+
+  // Prefix projection ignores trailing children (`args` and `;`).
+  let prefix : #(
+    name : String,
+    eq : @coppice.SyntaxToken,
+    value : Int32,
+  ) = project_row[#(name : String, eq : @coppice.SyntaxToken, value : Int32)](
+    prog.stmts[0].syntax(),
+    is_trivia=is_ws,
+  ).unwrap()
+  assert_eq(prefix.name, "count")
+  assert_eq(prefix.eq.text(), "=")
+  assert_eq(prefix.value, 99)
+
+  // Failed mandatory projection returns None cleanly.
+  let bad = project_struct[SimpleBinding](root_node, is_trivia=is_ws)
+  assert_true(bad is None)
+}
+
+///|
+test "ambient using/given ReuseCursor incremental reparse preserves physical GreenNode identity" {
+  let lang : MiniLang = MiniLang
+  let (old_green, shared_cache) = {
+    given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+    build_node(
+      lang,
+      Root,
+      () => {
+        build_let_stmt(lang, "first", "1")
+        emit_token(lang, Ws, "\n")
+        build_let_stmt(lang, "second", "2")
+        emit_token(lang, Ws, "\n")
+        build_let_stmt(lang, "third", "3")
+      },
+    )
+    builder.finish_with_cache()
+  }
+  let edit = @coppice.TextEdit::new(
+    @coppice.TextRange::new(
+      @coppice.TextSize::from_int(8),
+      @coppice.TextSize::from_int(9),
+    ),
+    "1000",
+  )
+  let rc = @coppice.ReuseCursor::new(old_green, [edit])
+  given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::with_cache(
+    shared_cache,
+  )
+  given reuse : @coppice.ReuseCursor = rc
+  let mut reused_first = false
+  let mut reused_second = false
+  let mut reused_third = false
+  build_node(
+    lang,
+    Root,
+    () => {
+      reused_first = reuse_or_build(
+        lang,
+        @coppice.TextSize::from_int(0),
+        LetStmt,
+        () => build_let_stmt_body(lang, "first", "1000"),
+      )
+      emit_token(lang, Ws, "\n")
+      reused_second = reuse_or_build(
+        lang,
+        @coppice.TextSize::from_int(14),
+        LetStmt,
+        () => build_let_stmt_body(lang, "second", "2"),
+      )
+      emit_token(lang, Ws, "\n")
+      reused_third = reuse_or_build(
+        lang,
+        @coppice.TextSize::from_int(26),
+        LetStmt,
+        () => build_let_stmt_body(lang, "third", "3"),
+      )
+    },
+  )
+  let new_green = builder.finish()
+  assert_false(reused_first)
+  assert_true(reused_second)
+  assert_true(reused_third)
+  assert_eq(new_green.text(), "first = 1000;\nsecond = 2;\nthird = 3;")
+  assert_true(
+    physical_equal(
+      old_green.child_at(2).unwrap().as_node().unwrap(),
+      new_green.child_at(2).unwrap().as_node().unwrap(),
+    ),
+  )
+  assert_true(
+    physical_equal(
+      old_green.child_at(4).unwrap().as_node().unwrap(),
+      new_green.child_at(4).unwrap().as_node().unwrap(),
+    ),
+  )
+}
+
+///|
+test "SyntaxCursor bounds safety, exhaustion, parse_many non-advancing guard, and atomic rollback" {
+  let lang : MiniLang = MiniLang
+  given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+  build_node(
+    lang,
+    Root,
+    () => {
+      emit_token(lang, Ident, "true")
+      emit_token(lang, Ws, " ")
+      emit_token(lang, Ident, "not_num")
+    },
+  )
+  let root = @coppice.SyntaxNode::new_root(builder.finish())
+  let cur = SyntaxCursor::new(root, is_trivia=trivia_pred(lang))
+  assert_eq(cur.remaining(), 2)
+  assert_false(cur.is_exhausted())
+
+  // Out-of-bounds restore marks are ignored.
+  assert_eq(cur.take_token().unwrap().text(), "true")
+  assert_eq(cur.mark(), 1)
+  cur.restore(-1)
+  assert_eq(cur.mark(), 1)
+  cur.restore(999)
+  assert_eq(cur.mark(), 1)
+
+  // parse_many restores saved mark when callback moves backwards or fails to advance.
+  let backward = cur.parse_many(
+    fn(c) {
+      c.restore(0)
+      Some(1)
+    },
+  )
+  assert_eq(backward.length(), 0)
+  assert_eq(cur.mark(), 1)
+
+  let zero_progress = cur.parse_many(fn(_c) { Some(1) })
+  assert_eq(zero_progress.length(), 0)
+  assert_eq(cur.mark(), 1)
+
+  // Direct project_cursor failure restores cursor atomically.
+  cur.restore(0)
+  let failed : #(flag : Bool, count : Int32)? = project_cursor[#(
+    flag : Bool,
+    count : Int32,
+  )](cur)
+  assert_true(failed is None)
+  assert_eq(cur.mark(), 0)
+  assert_eq(cur.remaining(), 2)
+
+  // Consume all children and check is_exhausted.
+  assert_eq(cur.take_token().unwrap().text(), "true")
+  assert_eq(cur.take_token().unwrap().text(), "not_num")
+  assert_true(cur.is_exhausted())
+  assert_eq(cur.remaining(), 0)
+}
+
+///|
+test "parse_signed_i32 edge cases and nested NamedTuple projection" {
+  assert_eq(parse_signed_i32("-2147483648"), Some(-2147483648))
+  assert_eq(parse_signed_i32("2147483647"), Some(2147483647))
+  assert_eq(parse_signed_i32("0"), Some(0))
+  assert_eq(parse_signed_i32("-0"), Some(0))
+  assert_eq(parse_signed_i32("-2147483649"), None)
+  assert_eq(parse_signed_i32("2147483648"), None)
+  assert_eq(parse_signed_i32("+42"), None)
+  assert_eq(parse_signed_i32("-"), None)
+  assert_eq(parse_signed_i32(""), None)
+  assert_eq(parse_signed_i32("12a"), None)
+
+  let lang : MiniLang = MiniLang
+  given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+  build_node(
+    lang,
+    Root,
+    () => {
+      emit_token(lang, Ident, "true")
+      emit_token(lang, Ws, " ")
+      emit_token(lang, Ident, "false")
+      emit_token(lang, Ws, " ")
+      emit_token(lang, IntLit, "-2147483648")
+      emit_token(lang, Ws, " ")
+      emit_token(lang, IntLit, "2147483647")
+      emit_token(lang, Ws, " ")
+      emit_token(lang, IntLit, "999999999999")
+      emit_token(lang, Ws, " ")
+      emit_token(lang, Ident, "label")
+    },
+  )
+  let root = @coppice.SyntaxNode::new_root(builder.finish())
+  assert_true(is_trivia_raw(lang, MiniKind::Ws.to_raw()))
+  assert_false(is_trivia_raw(lang, MiniKind::Ident.to_raw()))
+  let first_tok = root.first_token().unwrap()
+  assert_eq(token_kind(lang, first_tok), Some(MiniKind::Ident))
+
+  let nested : #(
+    flags : #(a : Bool, b : Bool),
+    lo : Int32,
+    hi : Int32,
+    overflow_opt : Int32?,
+    overflow_raw : String,
+    tail : @coppice.SyntaxToken,
+  ) = project_row[#(
+    flags : #(a : Bool, b : Bool),
+    lo : Int32,
+    hi : Int32,
+    overflow_opt : Int32?,
+    overflow_raw : String,
+    tail : @coppice.SyntaxToken,
+  )](root, is_trivia=trivia_pred(lang)).unwrap()
+  assert_eq(nested.flags.a, true)
+  assert_eq(nested.flags.b, false)
+  assert_eq(nested.lo, -2147483648)
+  assert_eq(nested.hi, 2147483647)
+  assert_eq(nested.overflow_opt, None)
+  assert_eq(nested.overflow_raw, "999999999999")
+  assert_eq(nested.tail.text(), "label")
+}

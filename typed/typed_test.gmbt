@@ -1,0 +1,303 @@
+///|
+#derive(Eq, Debug)
+#@coppice.syntax_kinds
+pub enum ExprKind {
+  Root
+  LetStmt
+  ParamList
+  Ident
+  IntLit
+  Eq
+  Semi
+  Ws
+}
+
+///|
+#warnings("-unused_constructor")
+enum ExprLang {
+  ExprLang
+}
+
+///|
+impl @typed.SyntaxLang for ExprLang {
+  type Kind = ExprKind
+  fn kind_to_raw(_self, k) {
+    k.to_raw()
+  }
+  fn kind_from_raw(_self, raw) {
+    ExprKind::from_raw(raw)
+  }
+  fn is_trivia(_self, k) {
+    k == ExprKind::Ws
+  }
+  fn kind_name(_self, k) {
+    k.kind_name()
+  }
+}
+
+///|
+#derive(Eq, Debug)
+#@coppice.ast_node(
+  kind="ExprKind::LetStmt.to_raw()",
+  tokens="name:ExprKind::Ident.to_raw();value:ExprKind::IntLit.to_raw()",
+  from_syntax=true
+)
+pub struct LetStmt {
+  syntax : @coppice.SyntaxNode
+}
+
+///|
+#derive(Eq, Debug)
+#@coppice.ast_token(kind="ExprKind::Ident.to_raw()")
+pub struct IdentTok {
+  syntax : @coppice.SyntaxToken
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct Binding {
+  name : String
+  eq : @coppice.SyntaxToken
+  value : Int32
+  semi : String
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct BindingWithExtras {
+  name : String
+  eq : @coppice.SyntaxToken
+  value : Int32
+  extras : Array[LetStmt]
+  semi : String
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct TypedParam {
+  flag : Bool
+  count : Int32
+}
+
+///|
+fn build_expr_tree() -> @coppice.SyntaxNode {
+  let lang : ExprLang = ExprLang
+  given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+  @typed.build_node(
+    lang,
+    Root,
+    () => {
+      @typed.build_node(
+        lang,
+        LetStmt,
+        () => {
+          @typed.emit_token(lang, Ident, "x")
+          @typed.emit_token(lang, Ws, " ")
+          @typed.emit_token(lang, Eq, "=")
+          @typed.emit_token(lang, Ws, " ")
+          @typed.emit_token(lang, IntLit, "42")
+          @typed.emit_token(lang, Semi, ";")
+        },
+      )
+    },
+  )
+  @coppice.SyntaxNode::new_root(builder.finish())
+}
+
+///|
+test "ast_node, ast_token, and SyntaxLang helpers work cross-package" {
+  let lang : ExprLang = ExprLang
+  let root = build_expr_tree()
+  let stmt_node = root.first_child().unwrap()
+  let let_ast = LetStmt::cast(stmt_node).unwrap()
+  assert_eq(let_ast.name_text(), Some("x"))
+  assert_eq(let_ast.value_text(), Some("42"))
+  let id_tok = IdentTok::cast(let_ast.name().unwrap()).unwrap()
+  assert_eq(id_tok.syntax().text(), "x")
+  assert_eq(@typed.typed_kind(lang, stmt_node), Some(ExprKind::LetStmt))
+  assert_eq(
+    @typed.token_kind(lang, let_ast.name().unwrap()),
+    Some(ExprKind::Ident),
+  )
+  assert_true(@typed.is_trivia_raw(lang, ExprKind::Ws.to_raw()))
+  assert_false(@typed.is_trivia_raw(lang, ExprKind::Ident.to_raw()))
+}
+
+///|
+test "project_row and project_struct compose with trivia_pred cross-package" {
+  let lang : ExprLang = ExprLang
+  let root = build_expr_tree()
+  let stmt_node = root.first_child().unwrap()
+  let is_trivia = @typed.trivia_pred(lang)
+
+  let row : #(
+    name : String,
+    eq : @coppice.SyntaxToken,
+    value : Int32,
+    semi : String,
+  ) = @typed.project_row[#(
+    name : String,
+    eq : @coppice.SyntaxToken,
+    value : Int32,
+    semi : String,
+  )](stmt_node, is_trivia~).unwrap()
+  assert_eq(row.name, "x")
+  assert_eq(row.eq.text(), "=")
+  assert_eq(row.value, 42)
+  assert_eq(row.semi, ";")
+
+  let binding : Binding = @typed.project_struct[Binding](
+    stmt_node,
+    is_trivia~,
+  ).unwrap()
+  assert_eq(binding.name, "x")
+  assert_eq(binding.value, 42)
+  assert_eq(binding.semi, ";")
+
+  let with_extras : BindingWithExtras = @typed.project_struct[BindingWithExtras](
+    stmt_node,
+    is_trivia~,
+  ).unwrap()
+  assert_eq(with_extras.extras.length(), 0)
+  assert_eq(with_extras.semi, ";")
+}
+
+///|
+test "project_row rolls back atomically on failed nested NamedTuple inside Option and Array" {
+  let lang : ExprLang = ExprLang
+  let list_node = {
+    given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+    @typed.build_node(
+      lang,
+      ParamList,
+      () => {
+        @typed.emit_token(lang, Ident, "true")
+        @typed.emit_token(lang, Ws, " ")
+        @typed.emit_token(lang, IntLit, "10")
+        @typed.emit_token(lang, Ws, " ")
+        @typed.emit_token(lang, Ident, "false")
+        @typed.emit_token(lang, Ws, " ")
+        @typed.emit_token(lang, Ident, "tail")
+      },
+    )
+    @coppice.SyntaxNode::new_root(builder.finish())
+  }
+  let is_trivia = @typed.trivia_pred(lang)
+
+  // Prefix struct projection extracts the leading `TypedParam` and ignores trailing tokens.
+  let first_param : TypedParam = @typed.project_struct[TypedParam](
+    list_node,
+    is_trivia~,
+  ).unwrap()
+  assert_eq(first_param, { flag: true, count: 10, })
+
+  // First pair (true, 10) matches; second pair matches `false` then fails on
+  // `tail` (not Int32) and must roll back so `leftover_flag` still reads "false".
+  let arr_proj : #(
+    pairs : Array[#(flag : Bool, count : Int32)],
+    leftover_flag : String,
+    leftover_tail : String,
+  ) = @typed.project_row[#(
+    pairs : Array[#(flag : Bool, count : Int32)],
+    leftover_flag : String,
+    leftover_tail : String,
+  )](list_node, is_trivia~).unwrap()
+  assert_eq(arr_proj.pairs.length(), 1)
+  assert_eq(arr_proj.pairs[0].flag, true)
+  assert_eq(arr_proj.pairs[0].count, 10)
+  assert_eq(arr_proj.leftover_flag, "false")
+  assert_eq(arr_proj.leftover_tail, "tail")
+
+  // Optional nested NamedTuple failing on its second field rolls back the first.
+  let opt_node = {
+    given b2 : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+    @typed.build_node(
+      lang,
+      ParamList,
+      () => {
+        @typed.emit_token(lang, Ident, "true")
+        @typed.emit_token(lang, Ws, " ")
+        @typed.emit_token(lang, Ident, "oops")
+      },
+    )
+    @coppice.SyntaxNode::new_root(b2.finish())
+  }
+  let opt_proj : #(
+    maybe_pair : #(flag : Bool, count : Int32)?,
+    first : String,
+    second : String,
+  ) = @typed.project_row[#(
+    maybe_pair : #(flag : Bool, count : Int32)?,
+    first : String,
+    second : String,
+  )](opt_node, is_trivia~).unwrap()
+  assert_true(opt_proj.maybe_pair is None)
+  assert_eq(opt_proj.first, "true")
+  assert_eq(opt_proj.second, "oops")
+}
+
+///|
+test "reuse_or_build reuses undamaged subtree with ambient builder and ReuseCursor" {
+  let lang : ExprLang = ExprLang
+  let root = build_expr_tree()
+  let mut reused = false
+  given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+  given _reuse : @coppice.ReuseCursor = @coppice.ReuseCursor::new(
+    root.green(),
+    [],
+  )
+  @typed.build_node(
+    lang,
+    Root,
+    () => {
+      reused = @typed.reuse_or_build(
+        lang,
+        @coppice.TextSize::zero(),
+        LetStmt,
+        () => (),
+      )
+    },
+  )
+  assert_true(reused)
+  assert_eq(builder.finish().text(), "x = 42;")
+}
+
+///|
+test "reuse_or_build rebuilds edited subtree on reuse miss" {
+  let lang : ExprLang = ExprLang
+  let root = build_expr_tree()
+  let edit = @coppice.TextEdit::new(
+    @coppice.TextRange::new(
+      @coppice.TextSize::from_int(4),
+      @coppice.TextSize::from_int(6),
+    ),
+    "99",
+  )
+  let mut reused = true
+  given builder : @coppice.GreenNodeBuilder = @coppice.GreenNodeBuilder::new()
+  given _reuse : @coppice.ReuseCursor = @coppice.ReuseCursor::new(
+    root.green(),
+    [edit],
+  )
+  @typed.build_node(
+    lang,
+    Root,
+    () => {
+      reused = @typed.reuse_or_build(
+        lang,
+        @coppice.TextSize::zero(),
+        LetStmt,
+        () => {
+          @typed.emit_token(lang, Ident, "x")
+          @typed.emit_token(lang, Ws, " ")
+          @typed.emit_token(lang, Eq, "=")
+          @typed.emit_token(lang, Ws, " ")
+          @typed.emit_token(lang, IntLit, "99")
+          @typed.emit_token(lang, Semi, ";")
+        },
+      )
+    },
+  )
+  assert_false(reused)
+  assert_eq(builder.finish().text(), "x = 99;")
+}
